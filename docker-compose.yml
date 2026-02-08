@@ -1,0 +1,33 @@
+name: teacher_helper
+
+services:
+  chromadb:
+    image: ghcr.io/chroma-core/chroma:1.0.11.dev29
+    environment:
+      - IS_PERSISTENT=TRUE
+    volumes:
+      - chroma-data:/chroma/chroma/
+    ports:
+      - 8000:8000
+    networks:
+      - net
+
+  server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    working_dir: /app
+    depends_on:
+      - chromadb
+    env_file:
+      - example.env
+    networks:
+      - net
+
+networks:
+  net:
+    driver: bridge
+
+volumes:
+  chroma-data:
+    driver: local

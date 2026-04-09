@@ -1,0 +1,55 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Управление литературой{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='documents.css') }}">
+</head>
+<body>
+    <header>
+        <div class="header-content">
+            <h1>Поддержка дидактического проектирования</h1>
+            <nav>
+                <a href="{{ url_for('add_genre') }}" 
+                   class="nav-button {% if request.endpoint == 'add_genre' %}active{% endif %}">
+                   Типы литературы
+                </a>
+                <a href="{{ url_for('add_book') }}" 
+                   class="nav-button {% if request.endpoint == 'add_book' %}active{% endif %}">
+                   FB2 Книги
+                </a>
+                <a href="{{ url_for('manage_themes') }}" 
+                   class="nav-button {% if request.endpoint == 'manage_themes' %}active{% endif %}">
+                   Темы
+                </a>
+                <a href="{{ url_for('manage_documents') }}" 
+                   class="nav-button {% if request.endpoint == 'manage_documents' %}active{% endif %}">
+                   Документы
+                </a>
+                <a href="{{ url_for('analysis') }}" 
+                   class="nav-button {% if request.endpoint == 'analysis' %}active{% endif %}">
+                   Анализ
+                </a>
+            </nav>
+        </div>
+    </header>
+    
+    <div class="container">
+        <main>
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ 'success' if category == 'success' else 'error' }}">
+                            {{ message }}
+                        </div>
+                    {% endfor %}
+                {% endif %}
+            {% endwith %}
+            
+            {% block content %}{% endblock %}
+        </main>
+    </div>
+</body>
+</html>

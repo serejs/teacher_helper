@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}Добавление FB2 книг{% endblock %}
+
+{% block content %}
+<div class="content-card">
+    <h2>Добавить FB2 книгу</h2>
+    
+    <form method="POST" action="{{ url_for('add_book') }}" enctype="multipart/form-data">
+        <div class="form-group">
+            <label for="file">Выберите FB2 файл:</label>
+            <input type="file" id="file" name="file" accept=".fb2" required>
+            <p style="font-size: 0.9rem; color: #666; margin-top: 5px;">
+                Поддерживаются только файлы с расширением .fb2
+            </p>
+        </div>
+        
+        <div class="form-group">
+            <label for="genre_id">Тип литературы:</label>
+            <select id="genre_id" name="genre_id" required>
+                <option value="">-- Выберите тип --</option>
+                {% for genre in genres %}
+                <option value="{{ genre.id }}">
+                    {{ genre.name }} {% if genre.is_main %}(Основной){% endif %}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        
+        <button type="submit" class="submit-button">Добавить книгу</button>
+    </form>
+</div>
+
+<div class="content-card">
+    <h2>Добавленные книги</h2>
+    
+    {% if books %}
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>Название файла</th>
+                <th>Тип литературы</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for book in books %}
+            <tr>
+                <td>{{ book.id }}</td>
+                <td><a href="{{ url_for('view_book', book_id=book.id) }}" class="book-link">{{ book.filename }}</a></td>
+                <td>{{ get_genre_name(book.genre_id) }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p>Книги еще не добавлены.</p>
+    {% endif %}
+</div>
+
+<div class="content-card">
+    <h2>Статистика</h2>
+    <p>Всего типов литературы: <strong>{{ genres|length }}</strong></p>
+    <p>Всего книг: <strong>{{ books|length }}</strong></p>
+</div>
+{% endblock %}

@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}Управление темами для обработки{% endblock %}
+
+{% block content %}
+<div class="content-card">
+    <h2>Добавить новую тему</h2>
+    
+    <form method="POST" action="{{ url_for('manage_themes') }}" class="theme-form">
+        <div class="form-group">
+            <label for="name">Название темы:</label>
+            <input type="text" id="name" name="name" required placeholder="Например: Образовательный процесс, Мотивация учащихся, Компетенции">
+            <p style="font-size: 0.9rem; color: #666; margin-top: 5px;">
+                Уникальное название темы для выделения в тексте
+            </p>
+        </div>
+        
+        <div class="form-group">
+            <label for="importance">Относительная важность:</label>
+            <input type="number" id="importance" name="importance" required min="1" placeholder="Например: 1, 5, 10">
+            <p style="font-size: 0.9rem; color: #666; margin-top: 5px;">
+                Натуральное число, чем выше - тем важнее тема
+            </p>
+        </div>
+        
+        <div class="form-group">
+            <label for="keywords">Ключевые слова:</label>
+            <textarea id="keywords" name="keywords" required rows="4" placeholder="Введите ключевые слова через запятую&#10;Например: компетенция, навыки, знания, умение, развитие"></textarea>
+            <p style="font-size: 0.9rem; color: #666; margin-top: 5px;">
+                Слова для автоматического поиска темы в тексте. Разделяйте запятыми.
+            </p>
+        </div>
+        
+        <button type="submit" class="submit-button">Добавить тему</button>
+    </form>
+</div>
+
+<div class="content-card">
+    <h2>Список тем ({{ themes|length }})</h2>
+    
+    {% if themes %}
+    <div class="themes-table">
+        <div class="themes-header">
+            <div class="theme-name-col">Название</div>
+            <div class="theme-importance-col">Важность</div>
+            <div class="theme-keywords-col">Ключевые слова</div>
+            <div class="theme-actions-col">Действия</div>
+        </div>
+        
+        {% for theme in themes %}
+        <div class="theme-row">
+            <div class="theme-name-col">
+                <strong>{{ theme.name }}</strong>
+            </div>
+            <div class="theme-importance-col">
+                {% set level = (theme.importance - 1) // 3 + 1 %}
+                {% if theme.importance <= 3 %}
+                    {% set css_level = "level-1" %}
+                {% elif theme.importance <= 6 %}
+                    {% set css_level = "level-4" %}
+                {% elif theme.importance <= 10 %}
+                    {% set css_level = "level-7" %}
+                {% else %}
+                    {% set css_level = "level-11" %}
+                {% endif %}
+                <span class="importance-badge {{ css_level }}">{{ theme.importance }}</span>
+            </div>
+            <div class="theme-keywords-col">
+                <div class="keywords-list">
+                    {% for keyword in theme.keywords %}
+                    <span class="keyword-tag">{{ keyword }}</span>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="theme-actions-col">
+                <form method="POST" action="{{ url_for('delete_theme', theme_id=theme.id) }}" style="display: inline;">
+                    <button type="submit" class="delete-button" onclick="return confirm('Вы уверены? Эта тема будет удалена.');">Удалить</button>
+                </form>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <p style="color: #999; padding: 20px 0; text-align: center;">
+        Темы еще не добавлены. Добавьте первую тему выше.
+    </p>
+    {% endif %}
+</div>
+{% endblock %}

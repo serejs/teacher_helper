@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+
+{% block title %}Управление документами - Управление библиотекой{% endblock %}
+
+{% block content %}
+<div class="documents-container">
+    <h2>Управление документами</h2>
+    
+    <div class="documents-form-section">
+        <h3>Загрузить новый документ</h3>
+        <form method="POST" enctype="multipart/form-data" class="documents-form">
+            <div class="form-group">
+                <label for="doc_type">Тип документа:</label>
+                <select id="doc_type" name="doc_type" required>
+                    <option value="РПД">РПД (Рабочая программа дисциплины)</option>
+                    <option value="ФГОС">ФГОС (Федеральный стандарт)</option>
+                    <option value="Методические указания">Методические указания</option>
+                </select>
+            </div>
+            
+            <div class="form-group">
+                <label for="file">Выбрать файл (PDF, DOCX, DOC):</label>
+                <input type="file" id="file" name="file" accept=".pdf,.docx,.doc" required>
+                <small>Максимальный размер: неограничен</small>
+            </div>
+            
+            <button type="submit" class="submit-button">Загрузить документ</button>
+        </form>
+    </div>
+    
+    <div class="documents-list-section">
+        <h3>Загруженные документы</h3>
+        
+        {% if documents %}
+            <div class="documents-stats">
+                <p>Всего документов: <strong>{{ documents|length }}</strong></p>
+            </div>
+            
+            <div class="documents-table-wrapper">
+                <table class="documents-table">
+                    <thead>
+                        <tr class="table-header">
+                            <th class="col-name">Название файла</th>
+                            <th class="col-type">Тип документа</th>
+                            <th class="col-date">Дата загрузки</th>
+                            <th class="col-actions">Действия</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for doc in documents %}
+                        <tr class="table-row">
+                            <td class="col-name">
+                                {{ doc.filename }}
+                            </td>
+                            <td class="col-type">
+                                <span class="doc-type-badge">{{ doc.doc_type }}</span>
+                            </td>
+                            <td class="col-date">{{ doc.upload_date }}</td>
+                            <td class="col-actions">
+                                <form method="POST" action="{{ url_for('delete_document', doc_id=doc.id) }}" 
+                                      style="display: inline;" 
+                                      onsubmit="return confirm('Вы уверены, что хотите удалить этот документ?');">
+                                    <button type="submit" class="delete-btn">Удалить</button>
+                                </form>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% else %}
+            <div class="alert alert-info">
+                <p>Нет загруженных документов. Загрузите первый документ используя форму выше.</p>
+            </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

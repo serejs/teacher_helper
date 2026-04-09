@@ -17,10 +17,12 @@ services:
       context: .
       dockerfile: Dockerfile
     working_dir: /
+    ports:
+      - 5000:5000
     depends_on:
       - chromadb
     env_file:
-      - example.env
+      - .env
     networks:
       - net
 

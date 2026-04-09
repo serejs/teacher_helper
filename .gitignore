@@ -2,3 +2,6 @@
 .env
 __pycache__
 .idea
+*.fb2
+*.json
+*workspace

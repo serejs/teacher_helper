@@ -4,6 +4,7 @@ import os
 import xml.etree.ElementTree as ET
 import time
 from datetime import datetime
+from chroma import get_collection
 
 load_dotenv()
 
@@ -132,34 +133,34 @@ genres.append(Genre('Справочники', True))
 
 # API Routes for backend functionality
 @app.route('/load', methods=['POST'])
-def load_data() -> bool:
+def load_data():
     try:
         title: str = request.form.get('title')
         text: str = request.form.get('body')
-        collection.add(
+        get_collection().upsert(
             ids=[title],
             documents=[text]
         )
-        return True
+        return jsonify({'status': 'ok'})
     except Exception as e:
-        return False
+        return jsonify({'status': 'error', 'message': str(e)}), 500
 
 @app.route('/query', methods=['GET'])
-def query_data(kw: list, queries: list, ratios: list) -> str:
-    ids = collection.query(
-        query_texts=kw
-    )["ids"]
+def query_data():
+    kw = request.args.getlist('kw')
+    queries = request.args.getlist('query')
+    ratios = [int(r) for r in request.args.getlist('ratio')]
+    collection = get_collection()
+    ids = collection.query(query_texts=kw)["ids"]
     docs = collection.query(
-        query_texts=[queries],
-        ids=ids,
+        query_texts=queries,
         n_results=max(ratios)
     )["documents"]
     res = []
     for i in range(len(ratios)):
         for j in range(ratios[i]):
             res.append(docs[i][j])
-    res = '\n\n'.join(res)
-    return res
+    return jsonify({'result': '\n\n'.join(res)})
 
 # Frontend Routes for UI
 @app.route('/')
@@ -213,8 +214,30 @@ def add_book():
                     book = Book(filename, genre_id)
                     book.chapters = chapters
                     books.append(book)
-                    
-                    flash(f'Книга "{filename}" успешно добавлена!', 'success')
+
+                    # Загружаем главы в ChromaDB
+                    loaded = 0
+                    try:
+                        collection = get_collection()
+                        for chapter in chapters:
+                            content = get_fb2_chapter_content(filepath, chapter['id'])
+                            if content and content not in ('Глава не найдена', 'Содержимое главы не найдено'):
+                                doc_id = f"book_{book.id}_chapter_{chapter['id']}"
+                                collection.upsert(
+                                    ids=[doc_id],
+                                    documents=[content],
+                                    metadatas=[{
+                                        'book_id': book.id,
+                                        'chapter_id': chapter['id'],
+                                        'title': chapter['title'],
+                                        'filename': filename,
+                                        'genre_id': genre_id,
+                                    }]
+                                )
+                                loaded += 1
+                        flash(f'Книга "{filename}" успешно добавлена! Загружено глав в базу знаний: {loaded}', 'success')
+                    except Exception as e:
+                        flash(f'Книга "{filename}" добавлена, но ошибка при загрузке в ChromaDB: {str(e)}', 'error')
                 else:
                     flash('Выбран несуществующий тип литературы', 'error')
             except ValueError:

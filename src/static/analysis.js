@@ -31,26 +31,24 @@ document.addEventListener('DOMContentLoaded', function() {
             // Выводим результат в окно
             if (result.status === 'success') {
                 console.log('Анализ выполнен успешно');
-                
-                const themesDetails = themesData.map(t => `
-                    <div class="theme-result">
+
+                const themesDetails = result.results.map(t => `
+                    <div class="theme-result" style="margin-bottom: 20px;">
                         <strong>• ${t.name}</strong> (Важность: ${t.importance})
-                        <br><span style="margin-left: 20px; color: #666;">Ключевые слова: ${t.keywords.join(', ')}</span>
+                        <div style="margin-top: 8px; padding-left: 10px; border-left: 3px solid #a78bfa;">
+                            ${t.chunks.length > 0
+                                ? t.chunks.map(chunk => `<p style="margin: 6px 0; color: #374151;">${chunk}</p>`).join('')
+                                : '<p style="color: #9ca3af;">Релевантная информация не найдена</p>'
+                            }
+                        </div>
                     </div>
                 `).join('');
-                
+
                 resultsContent.innerHTML = `
                     <div class="analysis-success">
-                        <p><strong style="color: #059669;">✓ ${result.message}</strong></p>
+                        <p><strong style="color: #059669;">✓ Анализ завершен успешно!</strong></p>
                         <hr style="margin: 15px 0; border: none; border-top: 1px solid #e5e7eb;">
-                        <p><strong>Статистика анализа:</strong></p>
-                        <ul style="margin: 10px 0; padding-left: 20px;">
-                            <li>Проанализировано тем: <strong>${result.themes_analyzed}</strong></li>
-                            <li>${result.details}</li>
-                        </ul>
-                        <hr style="margin: 15px 0; border: none; border-top: 1px solid #e5e7eb;">
-                        <p><strong>Детали загруженных тем для анализа:</strong></p>
-                        <div style="margin-top: 10px; padding-left: 10px; border-left: 3px solid #a78bfa;">
+                        <div style="margin-top: 10px;">
                             ${themesDetails}
                         </div>
                     </div>

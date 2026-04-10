@@ -1,9 +1,8 @@
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify
 from dotenv import load_dotenv
 import os
-import time
-from datetime import datetime
 from chroma import get_collection
+from analysis import analyze_themes
 from models import (
     genres, books, themes, documents,
     Genre, Book, Theme, Document,
@@ -209,16 +208,13 @@ def analysis():
     data = request.get_json()
     themes_data = data.get('themes', [])
 
-    print(f"[{time.strftime('%H:%M:%S')}] Анализ: {len(themes_data)} тем")
+    print(f"Анализ: {len(themes_data)} тем")
 
-    result = {
-        'status': 'success',
-        'message': 'Анализ завершен успешно!',
-        'themes_analyzed': len(themes_data),
-        'details': f'Обработано {len(themes_data)} тем(ы). Результаты анализа готовы.'
-    }
-
-    return jsonify(result)
+    try:
+        results = analyze_themes(themes_data)
+        return jsonify({'status': 'success', 'results': results})
+    except Exception as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 500
 
 
 @app.route('/documents', methods=['GET', 'POST'])
@@ -247,7 +243,6 @@ def manage_documents():
         uploaded_file.save(os.path.join(upload_folder, filename))
 
         doc = Document(filename, doc_type)
-        doc.upload_date = datetime.now().strftime('%d.%m.%Y %H:%M')
         documents.append(doc)
 
         flash(f'Документ "{filename}" успешно загружен!', 'success')

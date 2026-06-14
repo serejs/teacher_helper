@@ -38,6 +38,7 @@
     
     <div class="container">
         <main>
+            <div id="model-banner" class="model-banner" style="display: none;"></div>
             {% with messages = get_flashed_messages(with_categories=true) %}
                 {% if messages %}
                     {% for category, message in messages %}
@@ -51,5 +52,96 @@
             {% block content %}{% endblock %}
         </main>
     </div>
+
+    <script>
+        // Опрашиваем статус модели эмбеддингов и показываем баннер, пока она
+        // не готова. Когда модель загрузится — баннер исчезает, опрос прекращается.
+        (function () {
+            var banner = document.getElementById('model-banner');
+            if (!banner) return;
+
+            function fmtBytes(n) {
+                if (!n) return '';
+                var units = ['Б', 'КБ', 'МБ', 'ГБ'];
+                var i = 0;
+                while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+                return n.toFixed(i === 0 ? 0 : 1) + ' ' + units[i];
+            }
+
+            function stageLabel(stage) {
+                switch (stage) {
+                    case 'downloading': return 'Загрузка модели эмбеддингов';
+                    case 'verifying':   return 'Проверка целостности файла';
+                    case 'extracting':  return 'Распаковка модели';
+                    case 'loading':     return 'Инициализация модели';
+                    default:            return 'Подготовка модели эмбеддингов';
+                }
+            }
+
+            function render(status) {
+                if (status.ready) {
+                    banner.style.display = 'none';
+                    return false; // больше не опрашивать
+                }
+                banner.style.display = 'block';
+
+                if (status.error) {
+                    banner.className = 'model-banner model-banner-error';
+                    banner.innerHTML =
+                        '<div class="model-banner-text">Не удалось загрузить модель ' +
+                        'эмбеддингов: ' + status.error + '. Добавление в базу знаний ' +
+                        'недоступно. Проверьте доступ к ' +
+                        'chroma-onnx-models.s3.amazonaws.com и перезапустите сервис.</div>';
+                    return true;
+                }
+
+                banner.className = 'model-banner model-banner-loading';
+
+                var percent = status.percent; // число 0..100 или null
+                var determinate = (percent !== null && percent !== undefined);
+                var label = stageLabel(status.stage);
+
+                var detail = '';
+                if (status.stage === 'downloading' && status.total_bytes) {
+                    detail = ' · ' + fmtBytes(status.downloaded_bytes) +
+                             ' / ' + fmtBytes(status.total_bytes);
+                }
+
+                var headline = label +
+                    (determinate ? ' — ' + percent + '%' : '…') + detail;
+
+                var barInner = determinate
+                    ? '<div class="model-progress-fill" style="width:' + percent + '%"></div>'
+                    : '<div class="model-progress-fill model-progress-indeterminate"></div>';
+
+                banner.innerHTML =
+                    '<div class="model-banner-text">' + headline + '</div>' +
+                    '<div class="model-progress">' + barInner + '</div>' +
+                    '<div class="model-banner-note">Добавление книг и документов в ' +
+                    'базу знаний временно недоступно. Страница обновится сама.</div>';
+
+                return true; // продолжать опрос
+            }
+
+            // Начальное состояние, отрендеренное сервером.
+            var initial = {{ model_status | tojson }};
+            var keepPolling = render(initial);
+            if (!keepPolling) return;
+
+            var timer = setInterval(function () {
+                fetch('{{ url_for("model_status") }}')
+                    .then(function (r) { return r.json(); })
+                    .then(function (status) {
+                        if (!render(status)) {
+                            clearInterval(timer);
+                            // Модель готова — обновим страницу, чтобы убрать
+                            // блокировки форм и подтянуть актуальное состояние.
+                            location.reload();
+                        }
+                    })
+                    .catch(function () { /* временная ошибка сети — попробуем позже */ });
+            }, 4000);
+        })();
+    </script>
 </body>
 </html>

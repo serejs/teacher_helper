@@ -1,0 +1,27 @@
+# Keep the build context small and avoid cache-busting on rebuilds
+.git
+.gitignore
+.vscode
+.idea
+.venv
+*.code-workspace
+
+# Python caches (these change constantly and would invalidate the COPY ./src layer)
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Local data / docs that don't belong in the image
+books/
+*.fb2
+*.pdf
+scripts/
+README.md
+LICENSE
+
+# Runtime uploads (created inside the container, not needed at build time)
+src/uploads/
+
+# Env files (provided via docker-compose env_file, not baked into the image)
+.env

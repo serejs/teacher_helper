@@ -1,18 +1,57 @@
-from flask import Flask, render_template, request, redirect, url_for, flash, jsonify
+from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_from_directory, abort
 from dotenv import load_dotenv
 import os
+import logging
+import threading
+import hashlib
+import chroma
 from chroma import get_collection
+
+# Логи уровня INFO выводятся в stdout/stderr, поэтому прогресс загрузки модели
+# виден в `docker compose logs -f server`.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+)
 from analysis import analyze_themes
 from models import (
     genres, books, themes, documents,
     Genre, Book, Theme, Document,
     parse_fb2_chapters, get_fb2_chapter_content, get_genre_name,
+    extract_document_text, chunk_text,
 )
 
 load_dotenv()
 
 app = Flask(__name__)
 app.secret_key = 'your-secret-key-here'
+
+MODEL_LOADING_MSG = (
+    'Модель эмбеддингов ещё загружается — добавление в базу знаний временно '
+    'недоступно. Подождите немного и повторите.'
+)
+
+# Защищает поля прогресса индексации книг при обновлении из фоновых потоков.
+_book_index_lock = threading.Lock()
+# Сериализует критическую секцию «проверка дубликата + регистрация файла»,
+# чтобы два одновременных запроса не создали дубль и не запустили две индексации.
+_upload_lock = threading.Lock()
+
+
+def _file_sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+@app.context_processor
+def inject_model_status():
+    """Делает статус модели доступным во всех шаблонах (для баннера)."""
+    return {'model_status': chroma.get_model_status()}
+
+
+@app.route('/model-status')
+def model_status():
+    """JSON-статус загрузки модели эмбеддингов (для опроса из браузера)."""
+    return jsonify(chroma.get_model_status())
 
 
 @app.route('/load', methods=['POST'])
@@ -60,10 +99,39 @@ def add_genre():
     return render_template('add_genre.html', genres=genres)
 
 
+@app.route('/genre/<int:genre_id>/delete', methods=['POST'])
+def delete_genre(genre_id):
+    """Удаление типа литературы (запрещено, если есть книги этого типа)"""
+    genre = next((g for g in genres if g.id == genre_id), None)
+    if genre is None:
+        flash('Тип литературы не найден', 'error')
+        return redirect(url_for('add_genre'))
+
+    linked = [b for b in books if b.genre_id == genre_id]
+    if linked:
+        flash(
+            f'Нельзя удалить тип "{genre.name}": к нему привязаны книги ({len(linked)}). '
+            f'Сначала удалите эти книги.',
+            'error'
+        )
+        return redirect(url_for('add_genre'))
+
+    # Мутируем список на месте, чтобы models.get_genre_name видел изменения
+    genres[:] = [g for g in genres if g.id != genre_id]
+    flash(f'Тип литературы "{genre.name}" успешно удалён', 'success')
+    return redirect(url_for('add_genre'))
+
+
 @app.route('/add-book', methods=['GET', 'POST'])
 def add_book():
     if request.method != 'POST':
         return render_template('add_book.html', genres=genres, books=books, get_genre_name=get_genre_name)
+
+    # Пока модель эмбеддингов не готова — ничего не добавляем, чтобы не плодить
+    # параллельные скачивания и не падать с ошибкой во время загрузки модели.
+    if not chroma.is_model_ready():
+        flash(MODEL_LOADING_MSG, 'error')
+        return redirect(url_for('add_book'))
 
     uploaded_file = request.files.get('file')
     genre_id = request.form.get('genre_id')
@@ -83,40 +151,156 @@ def add_book():
         flash('Выбран несуществующий тип литературы', 'error')
         return redirect(url_for('add_book'))
 
-    upload_folder = os.path.join(os.path.dirname(__file__), 'uploads')
-    os.makedirs(upload_folder, exist_ok=True)
-    filepath = os.path.join(upload_folder, filename)
-    uploaded_file.save(filepath)
+    # Читаем файл один раз: и для хеша (дубликаты), и для сохранения на диск.
+    data = uploaded_file.read()
+    file_hash = _file_sha256(data)
 
-    chapters = parse_fb2_chapters(filepath)
-    book = Book(filename, genre_id)
-    book.chapters = chapters
-    books.append(book)
+    # Критическая секция: проверяем занятость/дубликаты и регистрируем книгу
+    # атомарно, чтобы два одновременных запроса не создали дубль. Сразу ставим
+    # статус 'indexing', поэтому следующая загрузка будет заблокирована, пока
+    # эта книга не доиндексируется.
+    with _upload_lock:
+        busy = next(
+            (b for b in books if b.index_status in ('pending', 'indexing')), None
+        )
+        if busy is not None:
+            flash(
+                f'Дождитесь завершения индексации книги «{busy.filename}» — '
+                f'добавление новой книги пока недоступно.',
+                'error'
+            )
+            return redirect(url_for('add_book'))
 
-    loaded = 0
+        dup = next(
+            (b for b in books
+             if b.file_hash == file_hash or b.filename.lower() == filename.lower()),
+            None
+        )
+        if dup is not None:
+            same = 'с тем же содержимым' if dup.file_hash == file_hash else 'с таким же именем'
+            flash(
+                f'Книга {same} уже добавлена («{dup.filename}»). '
+                f'Повторная загрузка одинаковых файлов запрещена.',
+                'error'
+            )
+            return redirect(url_for('add_book'))
+
+        book = Book(filename, genre_id)
+        book.file_hash = file_hash
+        book.index_status = 'indexing'  # «занято» — блокирует параллельные загрузки
+        books.append(book)
+
+    # Сохраняем файл и разбираем главы уже вне блокировки. При любой ошибке
+    # снимаем статус «занято», иначе книга навсегда заблокирует загрузки.
     try:
-        collection = get_collection()
-        for chapter in chapters:
-            content = get_fb2_chapter_content(filepath, chapter['id'])
-            if content and content not in ('Глава не найдена', 'Содержимое главы не найдено'):
-                doc_id = f"book_{book.id}_chapter_{chapter['id']}"
-                collection.upsert(
-                    ids=[doc_id],
-                    documents=[content],
-                    metadatas=[{
-                        'book_id': book.id,
-                        'chapter_id': chapter['id'],
-                        'title': chapter['title'],
-                        'filename': filename,
-                        'genre_id': genre_id,
-                    }]
-                )
-                loaded += 1
-        flash(f'Книга "{filename}" успешно добавлена! Загружено глав в базу знаний: {loaded}', 'success')
+        upload_folder = os.path.join(os.path.dirname(__file__), 'uploads')
+        os.makedirs(upload_folder, exist_ok=True)
+        filepath = os.path.join(upload_folder, filename)
+        with open(filepath, 'wb') as fh:
+            fh.write(data)
+
+        chapters = parse_fb2_chapters(filepath)
+        book.chapters = chapters
+        book.index_total = len(chapters)
     except Exception as e:
-        flash(f'Книга "{filename}" добавлена, но ошибка при загрузке в ChromaDB: {str(e)}', 'error')
+        with _book_index_lock:
+            book.index_status = 'error'
+            book.index_error = str(e)
+        flash(f'Ошибка при добавлении книги "{filename}": {str(e)}', 'error')
+        return redirect(url_for('add_book'))
+
+    # Индексируем главы в фоне, чтобы на странице сразу показать прогресс-бар,
+    # а не «висеть» на одном долгом запросе.
+    if chapters:
+        _start_book_indexing(book, filepath, filename, genre_id)
+        flash(
+            f'Книга "{filename}" добавлена. Идёт загрузка глав в базу знаний '
+            f'(всего глав: {len(chapters)}) — следите за прогрессом ниже.',
+            'success'
+        )
+    else:
+        # Глав нет — снимаем статус «занято», иначе загрузки останутся заблокированы.
+        with _book_index_lock:
+            book.index_status = 'done'
+        flash(
+            f'Книга "{filename}" добавлена, но подходящих глав для индексации не найдено.',
+            'error'
+        )
 
     return redirect(url_for('add_book'))
+
+
+def _start_book_indexing(book, filepath, filename, genre_id):
+    """Запускает индексацию глав книги в ChromaDB в фоновом потоке."""
+
+    def _run():
+        try:
+            collection = get_collection()
+            for chapter in book.chapters:
+                content = get_fb2_chapter_content(filepath, chapter['id'])
+                if content and content not in (
+                    'Глава не найдена', 'Содержимое главы не найдено'
+                ):
+                    doc_id = f"book_{book.id}_chapter_{chapter['id']}"
+                    collection.upsert(
+                        ids=[doc_id],
+                        documents=[content],
+                        metadatas=[{
+                            'book_id': book.id,
+                            'chapter_id': chapter['id'],
+                            'title': chapter['title'],
+                            'filename': filename,
+                            'genre_id': genre_id,
+                        }]
+                    )
+                    with _book_index_lock:
+                        book.index_loaded += 1
+                with _book_index_lock:
+                    book.index_done += 1
+            with _book_index_lock:
+                book.index_status = 'done'
+            app.logger.info(
+                'Книга "%s" проиндексирована: %d/%d глав загружено в базу знаний.',
+                filename, book.index_loaded, book.index_total,
+            )
+        except Exception as e:
+            with _book_index_lock:
+                book.index_status = 'error'
+                book.index_error = str(e)
+            app.logger.warning('Ошибка индексации книги "%s": %s', filename, e)
+
+    threading.Thread(
+        target=_run, name=f"index-book-{book.id}", daemon=True
+    ).start()
+
+
+@app.route('/book/<int:book_id>/index-status')
+def book_index_status(book_id):
+    """JSON-статус индексации книги (для прогресс-бара на фронте)."""
+    book = next((b for b in books if b.id == book_id), None)
+    if book is None:
+        return jsonify({'status': 'not_found'}), 404
+
+    with _book_index_lock:
+        total = book.index_total
+        done = book.index_done
+        status = book.index_status
+        loaded = book.index_loaded
+        error = book.index_error
+
+    if total:
+        percent = int(done * 100 / total)
+    else:
+        percent = 100 if status == 'done' else 0
+
+    return jsonify({
+        'status': status,
+        'total': total,
+        'done': done,
+        'loaded': loaded,
+        'percent': percent,
+        'error': error,
+    })
 
 
 @app.route('/book/<int:book_id>')
@@ -140,6 +324,33 @@ def view_chapter(book_id, chapter_id):
     filepath = os.path.join(upload_folder, book.filename)
     content = get_fb2_chapter_content(filepath, chapter_id)
     return {'title': 'Chapter', 'content': content}
+
+
+@app.route('/book/<int:book_id>/delete', methods=['POST'])
+def delete_book(book_id):
+    """Удаление книги: файл, главы в ChromaDB и запись из списка"""
+    book = next((b for b in books if b.id == book_id), None)
+    if book is None:
+        flash('Книга не найдена', 'error')
+        return redirect(url_for('add_book'))
+
+    # Удаляем загруженный файл
+    try:
+        filepath = os.path.join(os.path.dirname(__file__), 'uploads', book.filename)
+        if os.path.exists(filepath):
+            os.remove(filepath)
+    except Exception:
+        pass
+
+    # Удаляем проиндексированные главы книги из ChromaDB
+    try:
+        get_collection().delete(where={'book_id': book.id})
+    except Exception:
+        pass
+
+    books[:] = [b for b in books if b.id != book_id]
+    flash(f'Книга "{book.filename}" успешно удалена', 'success')
+    return redirect(url_for('add_book'))
 
 
 @app.route('/themes', methods=['GET', 'POST'])
@@ -205,6 +416,9 @@ def analysis():
     if request.method != 'POST':
         return render_template('analysis.html', themes=themes)
 
+    if not chroma.is_model_ready():
+        return jsonify({'status': 'error', 'message': MODEL_LOADING_MSG}), 503
+
     data = request.get_json()
     themes_data = data.get('themes', [])
 
@@ -223,6 +437,11 @@ def manage_documents():
     if request.method != 'POST':
         return render_template('documents.html', documents=documents)
 
+    # Не принимаем документы, пока модель эмбеддингов не готова.
+    if not chroma.is_model_ready():
+        flash(MODEL_LOADING_MSG, 'error')
+        return redirect(url_for('manage_documents'))
+
     uploaded_file = request.files.get('file')
     doc_type = request.form.get('doc_type', 'Другое')
 
@@ -237,19 +456,98 @@ def manage_documents():
         flash('Файл должен быть PDF или DOCX', 'error')
         return redirect(url_for('manage_documents'))
 
+    # Читаем файл один раз: для хеша (дубликаты) и для сохранения.
+    data = uploaded_file.read()
+    file_hash = _file_sha256(data)
+
+    # Атомарно проверяем дубликаты и регистрируем документ, чтобы два
+    # одновременных запроса не создали дубль в базе знаний.
+    with _upload_lock:
+        dup = next(
+            (d for d in documents
+             if d.file_hash == file_hash or d.filename.lower() == filename.lower()),
+            None
+        )
+        if dup is not None:
+            same = 'с тем же содержимым' if dup.file_hash == file_hash else 'с таким же именем'
+            flash(
+                f'Документ {same} уже добавлен («{dup.filename}»). '
+                f'Повторная загрузка одинаковых файлов запрещена.',
+                'error'
+            )
+            return redirect(url_for('manage_documents'))
+
+        doc = Document(filename, doc_type)
+        doc.file_hash = file_hash
+        documents.append(doc)
+
     try:
         upload_folder = os.path.join(os.path.dirname(__file__), 'uploads')
         os.makedirs(upload_folder, exist_ok=True)
-        uploaded_file.save(os.path.join(upload_folder, filename))
-
-        doc = Document(filename, doc_type)
-        documents.append(doc)
-
-        flash(f'Документ "{filename}" успешно загружен!', 'success')
+        filepath = os.path.join(upload_folder, filename)
+        with open(filepath, 'wb') as fh:
+            fh.write(data)
     except Exception as e:
+        documents[:] = [d for d in documents if d.id != doc.id]
         flash(f'Ошибка при загрузке файла: {str(e)}', 'error')
+        return render_template('documents.html', documents=documents)
 
-    return render_template('documents.html', documents=documents)
+    # Извлекаем текст и индексируем документ в RAG-базу (ChromaDB)
+    try:
+        text = extract_document_text(filepath)
+        chunks = chunk_text(text)
+
+        if not chunks:
+            flash(
+                f'Документ "{filename}" загружен, но извлечь текст не удалось '
+                f'(возможно, это скан без текстового слоя).',
+                'error'
+            )
+            return redirect(url_for('manage_documents'))
+
+        collection = get_collection()
+        ids = [f"doc_{doc.id}_chunk_{i}" for i in range(len(chunks))]
+        metadatas = [{
+            'doc_id': doc.id,
+            'chunk_id': i,
+            'filename': filename,
+            'doc_type': doc_type,
+            'source': 'document',
+        } for i in range(len(chunks))]
+        collection.upsert(ids=ids, documents=chunks, metadatas=metadatas)
+
+        doc.chunks_count = len(chunks)
+        flash(
+            f'Документ "{filename}" успешно загружен и проиндексирован! '
+            f'Фрагментов в базе знаний: {len(chunks)}',
+            'success'
+        )
+    except Exception as e:
+        flash(
+            f'Документ "{filename}" сохранён, но ошибка при индексации в ChromaDB: {str(e)}',
+            'error'
+        )
+
+    return redirect(url_for('manage_documents'))
+
+
+@app.route('/document/<int:doc_id>/download')
+def download_document(doc_id):
+    """Скачивание ранее загруженного документа"""
+    doc = next((d for d in documents if d.id == doc_id), None)
+    if doc is None:
+        abort(404)
+
+    upload_folder = os.path.join(os.path.dirname(__file__), 'uploads')
+    filepath = os.path.join(upload_folder, doc.filename)
+    if not os.path.exists(filepath):
+        flash('Файл документа не найден на сервере', 'error')
+        return redirect(url_for('manage_documents'))
+
+    return send_from_directory(
+        upload_folder, doc.filename,
+        as_attachment=True, download_name=doc.filename
+    )
 
 
 @app.route('/document/<int:doc_id>/delete', methods=['POST'])
@@ -269,10 +567,23 @@ def delete_document(doc_id):
     except Exception:
         pass
 
+    # Удаляем проиндексированные фрагменты документа из ChromaDB
+    try:
+        get_collection().delete(where={'doc_id': doc.id})
+    except Exception:
+        pass
+
     documents = [d for d in documents if d.id != doc_id]
     flash(f'Документ "{doc.filename}" успешно удален', 'success')
     return redirect(url_for('manage_documents'))
 
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    debug = os.environ.get('FLASK_DEBUG', '1') not in ('0', 'false', 'False')
+    # Скачиваем/прогреваем модель эмбеддингов ДО первого запроса, в фоне.
+    # При debug=True Werkzeug запускает два процесса (наблюдатель + рабочий);
+    # прогрев нужен только в рабочем процессе (WERKZEUG_RUN_MAIN == 'true'),
+    # иначе модель начала бы скачиваться дважды.
+    if not debug or os.environ.get('WERKZEUG_RUN_MAIN') == 'true':
+        chroma.warm_up_in_background()
+    app.run(debug=debug, host='0.0.0.0', port=5000)

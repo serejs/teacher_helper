@@ -43,6 +43,7 @@
                             <th class="col-name">Название файла</th>
                             <th class="col-type">Тип документа</th>
                             <th class="col-date">Дата загрузки</th>
+                            <th class="col-index">Загрузка в базу знаний</th>
                             <th class="col-actions">Действия</th>
                         </tr>
                     </thead>
@@ -56,6 +57,23 @@
                                 <span class="doc-type-badge">{{ doc.doc_type }}</span>
                             </td>
                             <td class="col-date">{{ doc.upload_date }}</td>
+                            <td class="col-index doc-index-cell"
+                                data-doc-id="{{ doc.id }}"
+                                data-status="{{ doc.index_status }}"
+                                data-status-url="{{ url_for('document_index_status', doc_id=doc.id) }}">
+                                {% if doc.index_status == 'done' %}
+                                    <span class="index-status index-status-done">Готово — фрагментов: {{ doc.chunks_count }}</span>
+                                {% elif doc.index_status == 'error' %}
+                                    <span class="index-status index-status-error">Ошибка индексации</span>
+                                {% elif doc.index_stage == 'indexing' and doc.index_total %}
+                                    {% set pct = (doc.index_done * 100 // doc.index_total) %}
+                                    <div class="index-status index-status-progress">Индексация… {{ pct }}% ({{ doc.index_done }}/{{ doc.index_total }})</div>
+                                    <div class="index-bar"><div class="index-bar-fill" style="width: {{ pct }}%"></div></div>
+                                {% else %}
+                                    <div class="index-status index-status-progress">Извлечение текста…</div>
+                                    <div class="index-bar"><div class="index-bar-fill index-bar-fill-indeterminate"></div></div>
+                                {% endif %}
+                            </td>
                             <td class="col-actions">
                                 <a href="{{ url_for('download_document', doc_id=doc.id) }}"
                                    class="download-btn">Скачать</a>
@@ -77,4 +95,64 @@
         {% endif %}
     </div>
 </div>
+
+<script>
+    // Опрашиваем статус индексации каждого документа, который ещё не завершён,
+    // и обновляем его прогресс-бар. Для крупных PDF/DOCX сначала идёт стадия
+    // извлечения текста (прогресс неизвестен — индикатор «бегущей» полоски),
+    // затем — индексация по фрагментам с процентами. Когда все документы
+    // завершатся (или с ошибкой) — опрос прекращается.
+    (function () {
+        function cellsToPoll() {
+            return Array.prototype.filter.call(
+                document.querySelectorAll('.doc-index-cell'),
+                function (c) {
+                    var s = c.getAttribute('data-status');
+                    return s !== 'done' && s !== 'error';
+                }
+            );
+        }
+
+        function renderCell(cell, data) {
+            cell.setAttribute('data-status', data.status);
+            if (data.status === 'done') {
+                cell.innerHTML =
+                    '<span class="index-status index-status-done">Готово — ' +
+                    'фрагментов: ' + data.chunks + '</span>';
+            } else if (data.status === 'error') {
+                cell.innerHTML =
+                    '<span class="index-status index-status-error">Ошибка ' +
+                    'индексации: ' + (data.error || '') + '</span>';
+            } else if (data.stage === 'indexing' && data.total) {
+                cell.innerHTML =
+                    '<div class="index-status index-status-progress">Индексация… ' +
+                    data.percent + '% (' + data.done + '/' + data.total + ')</div>' +
+                    '<div class="index-bar"><div class="index-bar-fill" style="width:' +
+                    data.percent + '%"></div></div>';
+            } else {
+                // Стадия извлечения текста — прогресс неизвестен.
+                cell.innerHTML =
+                    '<div class="index-status index-status-progress">Извлечение текста…</div>' +
+                    '<div class="index-bar"><div class="index-bar-fill ' +
+                    'index-bar-fill-indeterminate"></div></div>';
+            }
+        }
+
+        function poll() {
+            var cells = cellsToPoll();
+            if (cells.length === 0) { clearInterval(timer); return; }
+            cells.forEach(function (cell) {
+                fetch(cell.getAttribute('data-status-url'))
+                    .then(function (r) { return r.json(); })
+                    .then(function (data) { renderCell(cell, data); })
+                    .catch(function () { /* временная ошибка сети — попробуем позже */ });
+            });
+        }
+
+        var timer = null;
+        if (cellsToPoll().length > 0) {
+            timer = setInterval(poll, 1500);
+        }
+    })();
+</script>
 {% endblock %}

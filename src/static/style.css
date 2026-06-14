@@ -742,3 +742,15 @@ textarea:focus {
     border-radius: 999px;
     transition: width 0.3s ease;
 }
+
+/* «Бегущая» полоска для стадии извлечения текста, когда процент неизвестен. */
+.index-bar-fill-indeterminate {
+    width: 40%;
+    transition: none;
+    animation: index-indeterminate 1.2s ease-in-out infinite;
+}
+
+@keyframes index-indeterminate {
+    0%   { margin-left: -40%; }
+    100% { margin-left: 100%; }
+}

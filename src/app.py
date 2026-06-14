@@ -460,9 +460,19 @@ def manage_documents():
     data = uploaded_file.read()
     file_hash = _file_sha256(data)
 
-    # Атомарно проверяем дубликаты и регистрируем документ, чтобы два
-    # одновременных запроса не создали дубль в базе знаний.
+    # следующая загрузка блокируется, пока этот документ не доиндексируется.
     with _upload_lock:
+        busy = next(
+            (d for d in documents if d.index_status in ('pending', 'indexing')), None
+        )
+        if busy is not None:
+            flash(
+                f'Дождитесь завершения индексации документа «{busy.filename}» — '
+                f'загрузка нового документа пока недоступна.',
+                'error'
+            )
+            return redirect(url_for('manage_documents'))
+
         dup = next(
             (d for d in documents
              if d.file_hash == file_hash or d.filename.lower() == filename.lower()),
@@ -479,6 +489,8 @@ def manage_documents():
 
         doc = Document(filename, doc_type)
         doc.file_hash = file_hash
+        doc.index_status = 'indexing'  # «занято» — блокирует параллельные загрузки
+        doc.index_stage = 'extracting'
         documents.append(doc)
 
     try:
@@ -492,43 +504,113 @@ def manage_documents():
         flash(f'Ошибка при загрузке файла: {str(e)}', 'error')
         return render_template('documents.html', documents=documents)
 
-    # Извлекаем текст и индексируем документ в RAG-базу (ChromaDB)
-    try:
-        text = extract_document_text(filepath)
-        chunks = chunk_text(text)
-
-        if not chunks:
-            flash(
-                f'Документ "{filename}" загружен, но извлечь текст не удалось '
-                f'(возможно, это скан без текстового слоя).',
-                'error'
-            )
-            return redirect(url_for('manage_documents'))
-
-        collection = get_collection()
-        ids = [f"doc_{doc.id}_chunk_{i}" for i in range(len(chunks))]
-        metadatas = [{
-            'doc_id': doc.id,
-            'chunk_id': i,
-            'filename': filename,
-            'doc_type': doc_type,
-            'source': 'document',
-        } for i in range(len(chunks))]
-        collection.upsert(ids=ids, documents=chunks, metadatas=metadatas)
-
-        doc.chunks_count = len(chunks)
-        flash(
-            f'Документ "{filename}" успешно загружен и проиндексирован! '
-            f'Фрагментов в базе знаний: {len(chunks)}',
-            'success'
-        )
-    except Exception as e:
-        flash(
-            f'Документ "{filename}" сохранён, но ошибка при индексации в ChromaDB: {str(e)}',
-            'error'
-        )
-
+    # Извлечение текста и индексация идут в фоне — на странице сразу
+    # показывается прогресс-бар (особенно важно для больших PDF/DOCX).
+    _start_document_indexing(doc, filepath, filename, doc_type)
+    flash(
+        f'Документ "{filename}" загружается в базу знаний — '
+        f'следите за прогрессом ниже.',
+        'success'
+    )
     return redirect(url_for('manage_documents'))
+
+
+def _start_document_indexing(doc, filepath, filename, doc_type):
+    """Извлекает текст и индексирует документ во фоновом потоке, по батчам,
+    обновляя прогресс (важно для крупных файлов)."""
+
+    def _run():
+        try:
+            with _book_index_lock:
+                doc.index_stage = 'extracting'
+            text = extract_document_text(filepath)
+            chunks = chunk_text(text)
+
+            if not chunks:
+                with _book_index_lock:
+                    doc.index_status = 'error'
+                    doc.index_stage = 'error'
+                    doc.index_error = (
+                        'Не удалось извлечь текст (возможно, это скан без '
+                        'текстового слоя).'
+                    )
+                app.logger.warning('Документ "%s": текст не извлечён.', filename)
+                return
+
+            with _book_index_lock:
+                doc.index_total = len(chunks)
+                doc.index_done = 0
+                doc.index_stage = 'indexing'
+
+            collection = get_collection()
+            batch_size = 16
+            done = 0
+            for start in range(0, len(chunks), batch_size):
+                part = chunks[start:start + batch_size]
+                ids = [f"doc_{doc.id}_chunk_{i}" for i in range(start, start + len(part))]
+                metadatas = [{
+                    'doc_id': doc.id,
+                    'chunk_id': i,
+                    'filename': filename,
+                    'doc_type': doc_type,
+                    'source': 'document',
+                } for i in range(start, start + len(part))]
+                collection.upsert(ids=ids, documents=part, metadatas=metadatas)
+                done += len(part)
+                with _book_index_lock:
+                    doc.index_done = done
+
+            with _book_index_lock:
+                doc.index_status = 'done'
+                doc.index_stage = 'done'
+                doc.chunks_count = len(chunks)
+            app.logger.info(
+                'Документ "%s" проиндексирован: фрагментов в базе знаний — %d.',
+                filename, len(chunks),
+            )
+        except Exception as e:
+            with _book_index_lock:
+                doc.index_status = 'error'
+                doc.index_stage = 'error'
+                doc.index_error = str(e)
+            app.logger.warning('Ошибка индексации документа "%s": %s', filename, e)
+
+    threading.Thread(
+        target=_run, name=f"index-doc-{doc.id}", daemon=True
+    ).start()
+
+
+@app.route('/document/<int:doc_id>/index-status')
+def document_index_status(doc_id):
+    """JSON-статус индексации документа (для прогресс-бара на фронте)."""
+    doc = next((d for d in documents if d.id == doc_id), None)
+    if doc is None:
+        return jsonify({'status': 'not_found'}), 404
+
+    with _book_index_lock:
+        status = doc.index_status
+        stage = doc.index_stage
+        total = doc.index_total
+        done = doc.index_done
+        chunks = doc.chunks_count
+        error = doc.index_error
+
+    if stage == 'indexing' and total:
+        percent = int(done * 100 / total)
+    elif status == 'done':
+        percent = 100
+    else:
+        percent = None  # извлечение текста — прогресс неизвестен
+
+    return jsonify({
+        'status': status,
+        'stage': stage,
+        'total': total,
+        'done': done,
+        'chunks': chunks,
+        'percent': percent,
+        'error': error,
+    })
 
 
 @app.route('/document/<int:doc_id>/download')

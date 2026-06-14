@@ -45,6 +45,11 @@ class Document:
         self.upload_date = datetime.now().strftime('%Y-%m-%d %H:%M')
         self.chunks_count = 0
         self.file_hash = None
+        self.index_status = 'pending'
+        self.index_stage = 'pending'
+        self.index_total = 0
+        self.index_done = 0
+        self.index_error = None
 
 
 def parse_fb2_chapters(filepath):

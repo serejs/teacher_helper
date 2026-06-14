@@ -4,3 +4,5 @@ Flask>=3.0
 python-dotenv
 pypdf
 python-docx
+# HTTP-клиент для LLM-суммаризатора
+httpx

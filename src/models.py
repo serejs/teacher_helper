@@ -21,6 +21,12 @@ class Book:
         self.filename = filename
         self.genre_id = genre_id
         self.chapters = []
+        self.file_hash = None
+        self.index_status = 'pending'
+        self.index_total = 0
+        self.index_done = 0
+        self.index_loaded = 0
+        self.index_error = None
 
 
 class Theme:
@@ -38,6 +44,7 @@ class Document:
         self.doc_type = doc_type
         self.upload_date = datetime.now().strftime('%Y-%m-%d %H:%M')
         self.chunks_count = 0
+        self.file_hash = None
 
 
 def parse_fb2_chapters(filepath):

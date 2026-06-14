@@ -24,10 +24,18 @@ def analyze_themes(themes_data: list[dict]) -> list[dict]:
         raw = collection.query(query_texts=[query_text], n_results=n)
         chunks = raw['documents'][0] if raw['documents'] else []
 
+        # не показываем дубли
+        seen = set()
+        unique_chunks = []
+        for ch in chunks:
+            if ch not in seen:
+                seen.add(ch)
+                unique_chunks.append(ch)
+
         results.append({
             'name': theme['name'],
             'importance': theme['importance'],
-            'chunks': chunks,
+            'chunks': unique_chunks,
         })
 
     return results

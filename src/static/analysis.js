@@ -32,21 +32,47 @@ document.addEventListener('DOMContentLoaded', function() {
             if (result.status === 'success') {
                 console.log('Анализ выполнен успешно');
 
-                const themesDetails = result.results.map(t => `
-                    <div class="theme-result" style="margin-bottom: 20px;">
-                        <strong>• ${t.name}</strong> (Важность: ${t.importance})
-                        <div style="margin-top: 8px; padding-left: 10px; border-left: 3px solid #a78bfa;">
-                            ${t.chunks.length > 0
-                                ? t.chunks.map(chunk => `<p style="margin: 6px 0; color: #374151;">${chunk}</p>`).join('')
-                                : '<p style="color: #9ca3af;">Релевантная информация не найдена</p>'
-                            }
-                        </div>
-                    </div>
-                `).join('');
+                const esc = (s) => String(s == null ? '' : s)
+                    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+                const renderSources = (sources) => {
+                    if (!sources || sources.length === 0) return '';
+                    const items = sources.map(src => {
+                        const label = esc(src.label);
+                        const inner = src.url
+                            ? `<a href="${esc(src.url)}" class="source-link" target="_blank" rel="noopener">${label}</a>`
+                            : label;
+                        return `<li class="source-item">${inner}</li>`;
+                    }).join('');
+                    return `
+                        <div class="theme-sources">
+                            <span class="sources-title">Источники:</span>
+                            <ul class="sources-list">${items}</ul>
+                        </div>`;
+                };
+
+                const themesDetails = result.results.map(t => {
+                    const body = (t.found > 0 && t.summary)
+                        ? `<p class="theme-summary">${esc(t.summary)}</p>${renderSources(t.sources)}`
+                        : `<p class="theme-empty">Релевантная информация в базе знаний не найдена.</p>`;
+                    return `
+                        <div class="theme-result">
+                            <div class="theme-result-head">
+                                <strong>${esc(t.name)}</strong>
+                                <span class="theme-result-importance">Важность: ${esc(t.importance)}</span>
+                            </div>
+                            <div class="theme-result-body">${body}</div>
+                        </div>`;
+                }).join('');
+
+                const provider = result.provider
+                    ? `<p class="analysis-provider">Резюме подготовлено моделью: <strong>${esc(result.provider)}</strong></p>`
+                    : '';
 
                 resultsContent.innerHTML = `
                     <div class="analysis-success">
-                        <p><strong style="color: #059669;">✓ Анализ завершен успешно!</strong></p>
+                        <p><strong style="color: #059669;">✓ Анализ завершён успешно!</strong></p>
+                        ${provider}
                         <hr style="margin: 15px 0; border: none; border-top: 1px solid #e5e7eb;">
                         <div style="margin-top: 10px;">
                             ${themesDetails}

@@ -41,6 +41,8 @@
                 <th>ID</th>
                 <th>Название файла</th>
                 <th>Тип литературы</th>
+                <th>Загрузка в базу знаний</th>
+                <th>Действия</th>
             </tr>
         </thead>
         <tbody>
@@ -49,6 +51,27 @@
                 <td>{{ book.id }}</td>
                 <td><a href="{{ url_for('view_book', book_id=book.id) }}" class="book-link">{{ book.filename }}</a></td>
                 <td>{{ get_genre_name(book.genre_id) }}</td>
+                <td class="book-index-cell"
+                    data-book-id="{{ book.id }}"
+                    data-status="{{ book.index_status }}"
+                    data-status-url="{{ url_for('book_index_status', book_id=book.id) }}">
+                    {% if book.index_status == 'done' %}
+                        <span class="index-status index-status-done">Готово — глав загружено: {{ book.index_loaded }}</span>
+                    {% elif book.index_status == 'error' %}
+                        <span class="index-status index-status-error">Ошибка индексации</span>
+                    {% else %}
+                        {% set pct = (book.index_done * 100 // book.index_total) if book.index_total else 0 %}
+                        <div class="index-status index-status-progress">Индексация… {{ pct }}% ({{ book.index_done }}/{{ book.index_total }})</div>
+                        <div class="index-bar"><div class="index-bar-fill" style="width: {{ pct }}%"></div></div>
+                    {% endif %}
+                </td>
+                <td>
+                    <form method="POST" action="{{ url_for('delete_book', book_id=book.id) }}"
+                          style="display: inline;"
+                          onsubmit="return confirm('Удалить книгу «{{ book.filename }}» и её главы из базы знаний?');">
+                        <button type="submit" class="delete-btn">Удалить</button>
+                    </form>
+                </td>
             </tr>
             {% endfor %}
         </tbody>
@@ -57,6 +80,57 @@
     <p>Книги еще не добавлены.</p>
     {% endif %}
 </div>
+
+<script>
+    // Опрашиваем статус индексации каждой книги, которая ещё не завершена,
+    // и обновляем её прогресс-бар. Когда все завершатся — опрос прекращается.
+    (function () {
+        function cellsToPoll() {
+            return Array.prototype.filter.call(
+                document.querySelectorAll('.book-index-cell'),
+                function (c) {
+                    var s = c.getAttribute('data-status');
+                    return s !== 'done' && s !== 'error';
+                }
+            );
+        }
+
+        function renderCell(cell, data) {
+            cell.setAttribute('data-status', data.status);
+            if (data.status === 'done') {
+                cell.innerHTML =
+                    '<span class="index-status index-status-done">Готово — глав ' +
+                    'загружено: ' + data.loaded + '</span>';
+            } else if (data.status === 'error') {
+                cell.innerHTML =
+                    '<span class="index-status index-status-error">Ошибка ' +
+                    'индексации: ' + (data.error || '') + '</span>';
+            } else {
+                cell.innerHTML =
+                    '<div class="index-status index-status-progress">Индексация… ' +
+                    data.percent + '% (' + data.done + '/' + data.total + ')</div>' +
+                    '<div class="index-bar"><div class="index-bar-fill" style="width:' +
+                    data.percent + '%"></div></div>';
+            }
+        }
+
+        function poll() {
+            var cells = cellsToPoll();
+            if (cells.length === 0) { clearInterval(timer); return; }
+            cells.forEach(function (cell) {
+                fetch(cell.getAttribute('data-status-url'))
+                    .then(function (r) { return r.json(); })
+                    .then(function (data) { renderCell(cell, data); })
+                    .catch(function () { /* временная ошибка сети — попробуем позже */ });
+            });
+        }
+
+        var timer = null;
+        if (cellsToPoll().length > 0) {
+            timer = setInterval(poll, 1500);
+        }
+    })();
+</script>
 
 <div class="content-card">
     <h2>Статистика</h2>

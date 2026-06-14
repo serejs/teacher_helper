@@ -34,6 +34,7 @@
                 <th>ID</th>
                 <th>Название</th>
                 <th>Статус</th>
+                <th>Действия</th>
             </tr>
         </thead>
         <tbody>
@@ -45,6 +46,13 @@
                     <span class="badge {% if genre.is_main %}badge-main{% else %}badge-secondary{% endif %}">
                         {{ 'Основной' if genre.is_main else 'Второстепенный' }}
                     </span>
+                </td>
+                <td>
+                    <form method="POST" action="{{ url_for('delete_genre', genre_id=genre.id) }}"
+                          style="display: inline;"
+                          onsubmit="return confirm('Удалить тип литературы «{{ genre.name }}»?');">
+                        <button type="submit" class="delete-btn">Удалить</button>
+                    </form>
                 </td>
             </tr>
             {% endfor %}

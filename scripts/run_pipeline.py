@@ -38,6 +38,14 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 SRC_DIR = os.path.join(PROJECT_ROOT, "src")
 sys.path.insert(0, SRC_DIR)
 
+# переменные окружения из .env в корне проекта
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
+except Exception:
+    pass
+
 DEFAULT_CONFIG = os.path.join(PROJECT_ROOT, "scripts", "pipeline_example.json")
 
 
@@ -238,6 +246,20 @@ def run_analysis(themes_cfg, total_chunks, preview_chars, log):
              len(themes_cfg), total_chunks)
     log.info("=" * 70)
 
+    # LLM-суммаризатор подключаем опционально: если ключ не настроен, CLI всё
+    # равно отрабатывает и выводит найденные фрагменты (в отличие от веб-анализа,
+    # где суммаризатор обязателен).
+    try:
+        import summarizer
+        llm_on = summarizer.is_configured()
+    except Exception:
+        summarizer = None
+        llm_on = False
+    if llm_on:
+        log.info("LLM-суммаризация включена: %s", summarizer.provider_label())
+    else:
+        log.info("LLM-суммаризация выключена (ключ не настроен) — выводим фрагменты.")
+
     for r in results:
         pct = round(r["importance"] / total_importance * 100) if total_importance else 0
         log.info("")
@@ -246,11 +268,42 @@ def run_analysis(themes_cfg, total_chunks, preview_chars, log):
         if not r["chunks"]:
             log.info("    (релевантных фрагментов не найдено)")
             continue
-        for i, chunk in enumerate(r["chunks"], 1):
-            text = " ".join((chunk or "").split())
-            if preview_chars and len(text) > preview_chars:
-                text = text[:preview_chars] + f"… [+{len(chunk) - preview_chars} симв.]"
-            log.info("    %d. %s", i, text)
+
+        # Сводим источники фрагментов (книга/документ).
+        def _src_label(meta):
+            meta = meta or {}
+            if meta.get("source") == "document" or meta.get("doc_id") is not None:
+                f = meta.get("filename", "Документ")
+                t = meta.get("doc_type")
+                return f + (f" ({t})" if t else "")
+            if meta.get("book_id") is not None:
+                f = meta.get("filename", "Книга")
+                t = meta.get("title")
+                return f + (f" — {t}" if t else "")
+            return meta.get("filename") or "источник"
+
+        if llm_on:
+            enriched = [{"text": c["text"], "source_label": _src_label(c.get("meta"))}
+                        for c in r["chunks"]]
+            try:
+                summary = summarizer.summarize(r["name"], enriched)
+                log.info("    [Резюме]: %s", summary)
+            except Exception as e:
+                log.warning("    LLM-суммаризация не удалась: %s", e)
+            srcs = []
+            for c in r["chunks"]:
+                lbl = _src_label(c.get("meta"))
+                if lbl not in srcs:
+                    srcs.append(lbl)
+            log.info("    [Источники]: %s", "; ".join(srcs))
+        else:
+            for i, chunk in enumerate(r["chunks"], 1):
+                raw = chunk["text"] if isinstance(chunk, dict) else (chunk or "")
+                text = " ".join(raw.split())
+                if preview_chars and len(text) > preview_chars:
+                    text = text[:preview_chars] + f"… [+{len(raw) - preview_chars} симв.]"
+                log.info("    %d. (%s) %s", i, _src_label(
+                    chunk.get("meta") if isinstance(chunk, dict) else {}), text)
 
     return results
 

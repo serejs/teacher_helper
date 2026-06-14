@@ -6,6 +6,7 @@ import threading
 import hashlib
 import chroma
 from chroma import get_collection
+import summarizer
 
 # Логи уровня INFO выводятся в stdout/stderr, поэтому прогресс загрузки модели
 # виден в `docker compose logs -f server`.
@@ -410,25 +411,114 @@ def delete_theme(theme_id):
     return redirect(url_for('manage_themes'))
 
 
+def _source_from_meta(meta):
+    """Строит описание источника фрагмента (название + ссылка) по метаданным."""
+    meta = meta or {}
+    # Документ (PDF/DOCX)
+    if meta.get('source') == 'document' or meta.get('doc_id') is not None:
+        doc_id = meta.get('doc_id')
+        fname = meta.get('filename', 'Документ')
+        dtype = meta.get('doc_type')
+        label = fname + (f" ({dtype})" if dtype else "")
+        url = url_for('download_document', doc_id=doc_id) if doc_id is not None else None
+        return {'type': 'document', 'id': doc_id, 'label': label, 'url': url}
+    # Книга (FB2)
+    if meta.get('book_id') is not None:
+        book_id = meta.get('book_id')
+        fname = meta.get('filename', 'Книга')
+        title = meta.get('title')
+        label = fname + (f" — {title}" if title else "")
+        url = url_for('view_book', book_id=book_id) if book_id is not None else None
+        return {'type': 'book', 'id': book_id, 'label': label, 'url': url}
+    # На всякий случай
+    return {'type': 'other', 'id': None,
+            'label': meta.get('filename') or 'Источник', 'url': None}
+
+
 @app.route('/analysis', methods=['GET', 'POST'])
 def analysis():
-    """Страница анализа текста по темам"""
+    """Страница анализа текста по темам.
+
+    Находит релевантные фрагменты в базе знаний и формирует по каждой теме
+    осмысленное резюме с помощью LLM-суммаризатора, добавляя список источников,
+    откуда взята информация.
+    """
     if request.method != 'POST':
         return render_template('analysis.html', themes=themes)
 
     if not chroma.is_model_ready():
         return jsonify({'status': 'error', 'message': MODEL_LOADING_MSG}), 503
 
+    # Суммаризатор обязателен: без настроенного ключа возвращаем понятную ошибку.
+    if not summarizer.is_configured():
+        return jsonify({
+            'status': 'error',
+            'message': (
+                'LLM-суммаризатор не настроен.'
+            ),
+        }), 503
+
     data = request.get_json()
     themes_data = data.get('themes', [])
 
-    print(f"Анализ: {len(themes_data)} тем")
+    app.logger.info('Анализ: %d тем, провайдер LLM — %s',
+                    len(themes_data), summarizer.provider_label())
 
     try:
-        results = analyze_themes(themes_data)
-        return jsonify({'status': 'success', 'results': results})
+        retrieved = analyze_themes(themes_data)
     except Exception as e:
-        return jsonify({'status': 'error', 'message': str(e)}), 500
+        return jsonify({'status': 'error',
+                        'message': f'Ошибка поиска в базе знаний: {e}'}), 500
+
+    out = []
+    for theme in retrieved:
+        chunks = theme['chunks']
+
+        # Собираем уникальные источники и подготавливаем фрагменты для LLM.
+        sources = []
+        seen = set()
+        enriched = []
+        for ch in chunks:
+            src = _source_from_meta(ch.get('meta'))
+            key = (src['type'], src['id'], src['label'])
+            if key not in seen:
+                seen.add(key)
+                sources.append(src)
+            enriched.append({'text': ch['text'], 'source_label': src['label']})
+
+        if not enriched:
+            out.append({
+                'name': theme['name'],
+                'importance': theme['importance'],
+                'summary': None,
+                'sources': [],
+                'found': 0,
+            })
+            continue
+
+        try:
+            summary = summarizer.summarize(theme['name'], enriched)
+        except Exception as e:
+            app.logger.warning('Ошибка LLM-суммаризации темы "%s": %s',
+                               theme['name'], e)
+            return jsonify({
+                'status': 'error',
+                'message': f'Ошибка обращения к LLM: {e}',
+            }), 502
+
+        out.append({
+            'name': theme['name'],
+            'importance': theme['importance'],
+            'summary': summary,
+            'sources': sources,
+            'found': len(enriched),
+        })
+
+    return jsonify({
+        'status': 'success',
+        'provider': summarizer.provider_label(),
+        'results': out,
+    })
 
 
 @app.route('/documents', methods=['GET', 'POST'])

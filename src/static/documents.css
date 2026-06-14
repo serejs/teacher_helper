@@ -189,6 +189,22 @@
     background: #DC2626;
 }
 
+.download-btn {
+    display: inline-block;
+    background: #3B82F6;
+    color: white;
+    text-decoration: none;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    margin-right: 6px;
+    transition: background 0.2s ease;
+}
+
+.download-btn:hover {
+    background: #2563EB;
+}
+
 .alert-info {
     background: white;
     padding: 20px;

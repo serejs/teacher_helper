@@ -23,6 +23,10 @@ services:
       - chromadb
     env_file:
       - .env
+    volumes:
+      # Кэш весов модели эмбеддингов сохраняется между перезапусками,
+      # поэтому модель скачивается только один раз (а не при каждом старте).
+      - model-cache:/root/.cache/chroma
     networks:
       - net
 
@@ -32,4 +36,6 @@ networks:
 
 volumes:
   chroma-data:
+    driver: local
+  model-cache:
     driver: local

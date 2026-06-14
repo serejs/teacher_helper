@@ -1,4 +1,6 @@
 import xml.etree.ElementTree as ET
+import os
+from datetime import datetime
 
 genres = []
 books = []
@@ -34,7 +36,8 @@ class Document:
         self.id = len(documents) + 1
         self.filename = filename
         self.doc_type = doc_type
-        self.upload_date = ''
+        self.upload_date = datetime.now().strftime('%Y-%m-%d %H:%M')
+        self.chunks_count = 0
 
 
 def parse_fb2_chapters(filepath):
@@ -91,6 +94,92 @@ def get_fb2_chapter_content(filepath, chapter_id):
     ]
 
     return '\n\n'.join(content) if content else "Содержимое главы не найдено"
+
+
+def extract_pdf_text(filepath):
+    """Извлекает текст из PDF-файла постранично."""
+    from pypdf import PdfReader
+
+    reader = PdfReader(filepath)
+    pages = []
+    for page in reader.pages:
+        text = (page.extract_text() or '').strip()
+        if text:
+            pages.append(text)
+    return '\n\n'.join(pages)
+
+
+def extract_docx_text(filepath):
+    """Извлекает текст из DOCX-файла (параграфы и таблицы)."""
+    from docx import Document as DocxDocument
+
+    doc = DocxDocument(filepath)
+    parts = []
+    for para in doc.paragraphs:
+        text = para.text.strip()
+        if text:
+            parts.append(text)
+    for table in doc.tables:
+        for row in table.rows:
+            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+            if cells:
+                parts.append(' | '.join(cells))
+    return '\n\n'.join(parts)
+
+
+def extract_document_text(filepath):
+    """Извлекает текст из поддерживаемого документа (PDF/DOCX/DOC)."""
+    ext = filepath.lower().rsplit('.', 1)[-1] if '.' in filepath else ''
+    if ext == 'pdf':
+        return extract_pdf_text(filepath)
+    if ext in ('docx', 'doc'):
+        return extract_docx_text(filepath)
+    raise ValueError(f'Неподдерживаемый формат файла: .{ext}')
+
+
+def chunk_text(text, chunk_size=1000, overlap=150):
+    """Разбивает текст на перекрывающиеся фрагменты для индексации в RAG.
+
+    Разбиение идёт по абзацам, чтобы не рвать предложения; крупные абзацы
+    дробятся по размеру с перекрытием для сохранения контекста.
+    """
+    text = (text or '').strip()
+    if not text:
+        return []
+
+    paragraphs = [p.strip() for p in text.split('\n\n') if p.strip()]
+    chunks = []
+    current = ''
+
+    def split_large(block):
+        pieces = []
+        start = 0
+        while start < len(block):
+            end = start + chunk_size
+            pieces.append(block[start:end].strip())
+            start = end - overlap if end - overlap > start else end
+        return [p for p in pieces if p]
+
+    for para in paragraphs:
+        if len(para) > chunk_size:
+            if current:
+                chunks.append(current)
+                current = ''
+            chunks.extend(split_large(para))
+            continue
+
+        if not current:
+            current = para
+        elif len(current) + len(para) + 2 <= chunk_size:
+            current += '\n\n' + para
+        else:
+            chunks.append(current)
+            current = para
+
+    if current:
+        chunks.append(current)
+
+    return chunks
 
 
 def get_genre_name(genre_id):

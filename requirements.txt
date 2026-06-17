@@ -1,2 +1,8 @@
-chromadb
-Flask
+# chromadb client pinned to the same 1.0.x line as the server image
+chromadb>=1.0,<1.1
+Flask>=3.0
+python-dotenv
+pypdf
+python-docx
+# HTTP-клиент для LLM-суммаризатора
+httpx

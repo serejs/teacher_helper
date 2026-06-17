@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block title %}Анализ текста - Управление библиотекой{% endblock %}
+
+{% block content %}
+<div class="analysis-container">
+    <h2>Анализ литературного текста</h2>
+    
+    <div class="analysis-section">
+        <div class="analysis-info">
+            <p>В системе загруженно <strong>{{ themes|length }}</strong> тем для анализа</p>
+        </div>
+        
+        {% if themes %}
+            <button id="analyzeBtn" class="analyze-button">Начать анализ</button>
+            
+            <div class="themes-summary">
+                <h3>Загруженные темы:</h3>
+                <ul class="themes-list">
+                    {% for theme in themes %}
+                    <li class="theme-item">
+                        <span class="theme-name">{{ theme.name }}</span>
+                        <span class="theme-importance level-{{ 
+                            '1' if theme.importance <= 3 else
+                            '4' if theme.importance <= 6 else
+                            '7' if theme.importance <= 10 else
+                            '11' 
+                        }}">
+                            Важность: {{ theme.importance }}
+                        </span>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </div>
+        {% else %}
+            <div class="alert alert-error">
+                <p>Нет загруженных тем. <a href="{{ url_for('manage_themes') }}">Добавьте темы</a> перед анализом.</p>
+            </div>
+        {% endif %}
+    </div>
+    
+    <div id="resultsSection" class="results-section" style="display: none;">
+        <h3>Результаты анализа</h3>
+        <div id="resultsContent" class="results-content"></div>
+    </div>
+</div>
+
+<script>
+    // Данные о темах для анализа
+    const themesData = [
+        {% for theme in themes %}
+        {
+            id: {{ theme.id }},
+            name: '{{ theme.name }}',
+            importance: {{ theme.importance }},
+            keywords: {{ theme.keywords|tojson }}
+        }{{ ',' if not loop.last else '' }}
+        {% endfor %}
+    ];
+    
+    // URL для отправки анализа
+    const analysisUrl = '{{ url_for("analysis") }}';
+</script>
+<script src="{{ url_for('static', filename='analysis.js') }}"></script>
+{% endblock %}

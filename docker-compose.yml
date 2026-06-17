@@ -17,10 +17,16 @@ services:
       context: .
       dockerfile: Dockerfile
     working_dir: /
+    ports:
+      - 5000:5000
     depends_on:
       - chromadb
     env_file:
-      - example.env
+      - .env
+    volumes:
+      # Кэш весов модели эмбеддингов сохраняется между перезапусками,
+      # поэтому модель скачивается только один раз (а не при каждом старте).
+      - model-cache:/root/.cache/chroma
     networks:
       - net
 
@@ -30,4 +36,6 @@ networks:
 
 volumes:
   chroma-data:
+    driver: local
+  model-cache:
     driver: local

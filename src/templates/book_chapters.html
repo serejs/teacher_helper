@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}{{ book.filename }}{% endblock %}
+
+{% block content %}
+<div class="content-card">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
+        <div>
+            <h2>{{ book.filename }}</h2>
+            <p style="color: #666; margin-top: 5px;">Тип литературы: <strong>{{ get_genre_name(book.genre_id) }}</strong></p>
+        </div>
+        <a href="{{ url_for('add_book') }}" class="nav-button">← Вернуться к книгам</a>
+    </div>
+</div>
+
+<div class="content-card">
+    <h3 style="color: #2c3e50; margin-bottom: 15px;">Содержание ({{ book.chapters|length }} глав)</h3>
+    
+    {% if book.chapters %}
+    <div class="chapters-list" id="chaptersList">
+        {% for chapter in book.chapters %}
+        <div class="chapter-item" data-chapter-id="{{ chapter.id }}" data-book-id="{{ book.id }}">
+            <span class="chapter-number">Глава {{ chapter.id }}</span>
+            <span class="chapter-title">{{ chapter.title }}</span>
+            <span class="chapter-toggle">▼</span>
+        </div>
+        <div class="chapter-content" id="chapter-{{ chapter.id }}"></div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <p style="color: #999;">Главы не найдены в файле</p>
+    {% endif %}
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const chapterItems = document.querySelectorAll('.chapter-item');
+    
+    chapterItems.forEach(item => {
+        item.addEventListener('click', function() {
+            const chapterId = this.dataset.chapterId;
+            const bookId = this.dataset.bookId;
+            const contentDiv = document.getElementById(`chapter-${chapterId}`);
+            
+            // Закрываем открытые главы
+            chapterItems.forEach(ch => {
+                if (ch !== this && ch.classList.contains('active')) {
+                    ch.classList.remove('active');
+                    document.getElementById(`chapter-${ch.dataset.chapterId}`).classList.remove('visible');
+                }
+            });
+            
+            // Переключаем текущую главу
+            this.classList.toggle('active');
+            
+            if (this.classList.contains('active')) {
+                // Если контент еще не загружен
+                if (!contentDiv.dataset.loaded) {
+                    contentDiv.innerHTML = '<div class="loading">Загрузка...</div>';
+                    contentDiv.classList.add('visible');
+                    
+                    // Загружаем содержимое
+                    fetch(`/book/${bookId}/chapter/${chapterId}`)
+                        .then(response => response.json())
+                        .then(data => {
+                            if (data.error) {
+                                contentDiv.innerHTML = `<div class="error">${data.error}</div>`;
+                            } else {
+                                contentDiv.innerHTML = `<div class="content-text">${data.content}</div>`;
+                                contentDiv.dataset.loaded = true;
+                            }
+                        })
+                        .catch(error => {
+                            contentDiv.innerHTML = `<div class="error">Ошибка при загрузке: ${error}</div>`;
+                        });
+                } else {
+                    contentDiv.classList.add('visible');
+                }
+            } else {
+                contentDiv.classList.remove('visible');
+            }
+        });
+    });
+});
+</script>
+{% endblock %}

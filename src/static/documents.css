@@ -1,0 +1,241 @@
+/* Управление документами */
+.documents-container {
+    max-width: 1000px;
+}
+
+.documents-form-section {
+    background: #F3F4F6;
+    padding: 25px;
+    border-radius: 8px;
+    margin-bottom: 30px;
+}
+
+.documents-form-section h3 {
+    color: #374151;
+    margin-top: 0;
+    margin-bottom: 20px;
+    font-size: 18px;
+}
+
+.documents-form {
+    background: white;
+    padding: 20px;
+    border-radius: 6px;
+}
+
+.form-group {
+    margin-bottom: 20px;
+}
+
+.form-group:last-child {
+    margin-bottom: 0;
+}
+
+.form-group label {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: 600;
+    color: #374151;
+}
+
+.form-group select,
+.form-group input[type="file"] {
+    width: 100%;
+    padding: 10px;
+    border: 1px solid #D1D5DB;
+    border-radius: 4px;
+    font-size: 14px;
+    color: #374151;
+}
+
+.form-group select:focus,
+.form-group input[type="file"]:focus {
+    outline: none;
+    border-color: #A78BFA;
+    box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.1);
+}
+
+.form-group small {
+    display: block;
+    margin-top: 6px;
+    color: #6B7280;
+    font-size: 12px;
+}
+
+.submit-button {
+    width: 100%;
+    padding: 12px;
+    background: #A78BFA;
+    color: white;
+    border: none;
+    border-radius: 4px;
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+    transition: background 0.3s ease;
+}
+
+.submit-button:hover {
+    background: #9370DB;
+}
+
+.documents-list-section {
+    background: #F3F4F6;
+    padding: 25px;
+    border-radius: 8px;
+}
+
+.documents-list-section h3 {
+    color: #374151;
+    margin-top: 0;
+    margin-bottom: 20px;
+    font-size: 18px;
+}
+
+.documents-stats {
+    background: white;
+    padding: 15px;
+    border-radius: 6px;
+    margin-bottom: 20px;
+    border-left: 4px solid #A78BFA;
+}
+
+.documents-stats p {
+    margin: 0;
+    color: #374151;
+}
+
+.documents-table-wrapper {
+    background: white;
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.documents-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.table-header {
+    background: #F3F4F6;
+    border-bottom: 2px solid #E5E7EB;
+}
+
+.table-header th {
+    padding: 15px;
+    text-align: left;
+    font-weight: 600;
+    color: #374151;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+.col-name {
+    width: 40%;
+}
+
+.col-type {
+    width: 25%;
+}
+
+.col-date {
+    width: 20%;
+}
+
+.col-actions {
+    width: 15%;
+}
+
+.table-row {
+    border-bottom: 1px solid #E5E7EB;
+    transition: background 0.2s ease;
+}
+
+.table-row:hover {
+    background: #F9FAFB;
+}
+
+.table-row td {
+    padding: 15px;
+    color: #374151;
+    font-size: 14px;
+}
+
+
+
+.doc-type-badge {
+    display: inline-block;
+    background: #DBEAFE;
+    color: #1F2937;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.delete-btn {
+    background: #EF4444;
+    color: white;
+    border: none;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 0.2s ease;
+}
+
+.delete-btn:hover {
+    background: #DC2626;
+}
+
+.download-btn {
+    display: inline-block;
+    background: #3B82F6;
+    color: white;
+    text-decoration: none;
+    padding: 6px 12px;
+    border-radius: 4px;
+    font-size: 12px;
+    margin-right: 6px;
+    transition: background 0.2s ease;
+}
+
+.download-btn:hover {
+    background: #2563EB;
+}
+
+.alert-info {
+    background: white;
+    padding: 20px;
+    border-radius: 6px;
+    border-left: 4px solid #3B82F6;
+    color: #374151;
+}
+
+@media (max-width: 768px) {
+    .documents-table {
+        font-size: 12px;
+    }
+    
+    .table-header th,
+    .table-row td {
+        padding: 10px;
+    }
+    
+    .col-name {
+        width: 50%;
+    }
+    
+    .col-type {
+        width: 30%;
+    }
+    
+    .col-date {
+        display: none;
+    }
+    
+    .col-actions {
+        width: 20%;
+    }
+}

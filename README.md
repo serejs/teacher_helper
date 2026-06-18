@@ -1,169 +1,82 @@
 # Teacher Helper
 
-## Stack
+Веб-приложение для загрузки файлов, индексации текста в векторную базу ChromaDB и семантического поиска по темам (RAG).
+
+## Стек
 
 - **Backend**: Python 3.13, Flask
-- **Vector DB**: ChromaDB (semantic search)
-- **Frontend**: HTML5 + Jinja2, CSS3, JS
+- **Vector DB**: ChromaDB
+- **Frontend**: HTML5 + Jinja2
 
-## Requirements
+## Что индексируется
 
-- Docker and Docker Compose
-- For local development: Python 3.11+
+- **Книги (`.fb2`)** — по главам
+- **Документы (`.pdf`, `.docx`, `.doc`)** — разбивка на перекрывающиеся чанки
 
-## Quick Start
+На странице **Анализ** задаются темы (название, важность, ключевые слова). По каждой теме ChromaDB возвращает релевантные фрагменты, LLM формирует краткое резюме со ссылками на источники.
 
-### Configure environment variables
+## Быстрый старт
 
 ```bash
 cp example.env .env
+docker compose up --build
 ```
 
-Contents of `.env` (defaults match the Docker Compose configuration):
+Приложение доступно по адресу [http://localhost:5000](http://localhost:5000).
+
+## Настройка LLM
+
+Ключ LLM **обязателен** для страницы анализа. Поддерживается любой OpenAI-совместимый эндпойнт. Добавьте в `.env`:
 
 ```env
-CHROMA_HOST=chromadb
-CHROMA_PORT=8000
-CHROMA_COLLECTION=teacher_helper
+LLM_API_BASE=https://api.groq.com/openai/v1
+LLM_API_KEY=gsk_your_key
+LLM_MODEL=llama-3.3-70b-versatile
 ```
 
-### Run with Docker Compose
+Groq рекомендуется, альтернативы - OpenRouter, Google AI Studio, Ollama (локально).
+
+Проверить без запуска UI:
 
 ```bash
-docker compose up --build
+python scripts/check_llm.py
 ```
 
-The application will be available at: [http://localhost:5000](http://localhost:5000)
-
-## Build Scripts
-
-### Build and Run
-
-```bash
-# Build images and start all services
-docker compose up --build
-
-# Run in detached mode
-docker compose up --build -d
-
-# Start without rebuilding
-docker compose up -d
-```
-
-### Service Management
-
-```bash
-# Stop all services
-docker compose down
-
-# Stop and remove volumes
-docker compose down -v
-
-# Restart a specific service
-docker compose restart server
-
-# View logs
-docker compose logs -f
-docker compose logs -f server
-docker compose logs -f chromadb
-```
-
-### Rebuild After Changes
-
-```bash
-# Rebuild only the application image
-docker compose build server
-
-# Rebuild without cache
-docker compose build --no-cache server
-
-# Rebuild and restart
-docker compose up --build -d
-```
-
-## Testing
-
-The `scripts/test_chroma.py` script verifies the application's integration with ChromaDB:
-
-| Check | Description |
-|---|---|
-| Heartbeat | REST request to ChromaDB `/api/v2/heartbeat` |
-| Python client | Connect and retrieve the collection |
-| ONNX model | Initialize `all-MiniLM-L6-v2`, verify vector dimensions (384) |
-| Upsert / query | Write, search, and delete a test document |
-| FB2 indexing | Parse chapters and load into ChromaDB (if a file is present) |
-
-### Running
-
-```bash
-# ChromaDB must be running:
-docker compose up chromadb -d
-
-# Basic test:
-CHROMA_HOST=localhost CHROMA_PORT=8000 CHROMA_COLLECTION=teacher_helper \
-  python scripts/test_chroma.py
-
-# With a specific FB2 file test:
-python scripts/test_chroma.py --fb2 src/uploads/book.fb2
-```
-
-## Local Development (without Docker)
-
-### Install dependencies
+## Локальная разработка (без Docker)
 
 ```bash
 pip install -r requirements.txt
-```
 
-### Run ChromaDB separately
-
-```bash
-docker run -d \
-  --name chromadb \
-  -p 8000:8000 \
-  -e IS_PERSISTENT=TRUE \
+# Версия образа зафиксирована, чтобы поведение совпадало с docker-compose.yml
+docker run -d --name chromadb -p 8000:8000 -e IS_PERSISTENT=TRUE \
   ghcr.io/chroma-core/chroma:1.0.11.dev29
+
+CHROMA_HOST=localhost CHROMA_PORT=8000 CHROMA_COLLECTION=teacher_helper \
+  python src/app.py
 ```
 
-### Run the Flask application
-
-```bash
-# Set environment variables for local ChromaDB connection
-export CHROMA_HOST=localhost
-export CHROMA_PORT=8000
-export CHROMA_COLLECTION=teacher_helper
-
-python src/app.py
-```
-
-The application will start at [http://localhost:5000](http://localhost:5000) in debug mode.
-
-## Project Structure
+## Структура проекта
 
 ```
 teacher_helper/
-├── Dockerfile              # Python application image
-├── docker-compose.yml      # Service orchestration
-├── requirements.txt        # Python dependencies
-├── example.env             # Environment variable template
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+├── example.env
 ├── scripts/
-│   └── test_chroma.py      # Health check script
+│   ├── check_llm.py        — проверка LLM-кредов
+│   ├── test_chroma.py      — проверка интеграции с ChromaDB
+│   └── run_pipeline.py     — headless-запуск всего pipeline
 └── src/
-    ├── app.py              # Main Flask application
-    ├── chroma.py           # ChromaDB client (lazy initialization)
-    ├── static/             # CSS and JavaScript
-    └── templates/          # HTML templates (Jinja2)
+    ├── app.py
+    ├── chroma.py
+    ├── analysis.py
+    ├── summarizer.py
+    ├── models.py
+    ├── static/
+    └── templates/
 ```
 
-## Docker Compose Services
+## Лицензия
 
-| Service    | Port | Description              |
-|------------|------|--------------------------|
-| `server`   | 5000 | Flask web application    |
-| `chromadb` | 8000 | ChromaDB                 |
-
-ChromaDB data is persisted in a named volume `chroma-data`.
-
-## License
-
-Apache 2.0 — see the [LICENSE](LICENSE) file.
+Apache 2.0 — см. [LICENSE](LICENSE).
